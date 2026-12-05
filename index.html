@@ -128,8 +128,7 @@
             width: min(360px, 46vw); max-height: 60vh; overflow: auto; overscroll-behavior: contain;
         }
         #quiz-container[data-side="right"] { left: auto; right: clamp(10px, 4vw, 64px); }
-        #options-container[hidden], #quiz-container[hidden], #touch-controls[hidden],
-        #answer-location[hidden] { display: none; }
+        #quiz-container[hidden], #touch-controls[hidden], #answer-status[hidden] { display: none; }
         #options-container { display: grid; gap: 10px; padding: 3px; }
         #options-container .option-btn {
             min-height: 64px; margin: 0; padding: 10px 12px;
@@ -138,7 +137,11 @@
             overflow-wrap: anywhere; touch-action: manipulation;
         }
         #quiz-container button:focus-visible { outline: 3px solid #ffbd2e; outline-offset: 1px; }
-        #answer-location { margin: 0; min-height: 52px; touch-action: manipulation; }
+        #answer-status {
+            margin: 3px; padding: 6px 10px; color: #17376f; background: rgba(255,255,255,.94);
+            border-radius: 6px; font-size: .9rem;
+        }
+        #options-container button[aria-pressed="true"] { background: #0052cc; color: white; }
         #touch-controls { display: none; }
         #word-display { font-size: clamp(1.1rem, 3vw, 1.875rem); line-height: 1.12; margin-bottom: 0; }
         #shop-panel, #message-box { max-height: 94vh; overflow: auto; }
@@ -204,8 +207,8 @@
         <div id="word-display" class="font-black text-blue-700 text-center">準備中</div>
     </div>
     <div id="quiz-container" data-side="left">
-        <button id="answer-location" type="button" class="option-btn">走到車廂左側</button>
-        <div id="options-container" role="group" aria-label="英文答案" hidden></div>
+        <div id="options-container" role="group" aria-label="英文答案"></div>
+        <p id="answer-status" role="status" hidden></p>
     </div>
     <div id="touch-controls" role="group" aria-label="移動方向">
         <button type="button" data-direction="forward" aria-label="向前">↑</button>
@@ -432,15 +435,6 @@
             window.addEventListener('keyup', (e) => handleKey(e, false));
             
             initializeTouchControls();
-            document.getElementById('answer-location').addEventListener('click', () => {
-                if (gameState !== 'playing' || isShopOpen) return;
-                const { x, z } = player.position;
-                if (Math.abs(x) >= 4 || Math.abs(z) >= HALF_TOTAL_LEN || !isPlayerConsideredInTrain(x, z)) {
-                    document.getElementById('answer-location').textContent = '請先回到車廂內';
-                    return;
-                }
-                walkingToAnswer = true;
-            });
             newQuestion();
             updateCoinDisplay();
             animate();
@@ -2461,27 +2455,48 @@ function createConvenienceStore(x, z, side) {
         }
 
         let answerSide = 'left';
-        let walkingToAnswer = false;
+        let pendingAnswer = null;
         const ANSWER_SIDE_THRESHOLD = 0.85;
 
-        function isAtAnswerSide() {
+        function isInsideAnswerCarriage() {
             const { x, z } = player.position;
-            return Math.abs(x) < 4 && Math.abs(z) < HALF_TOTAL_LEN &&
-                (answerSide === 'left' ? x <= -ANSWER_SIDE_THRESHOLD : x >= ANSWER_SIDE_THRESHOLD) &&
-                isPlayerConsideredInTrain(x, z);
+            return Math.abs(x) < 4 && Math.abs(z) < HALF_TOTAL_LEN && isPlayerConsideredInTrain(x, z);
         }
 
-        function updateAnswerAvailability() {
-            const visible = gameState === 'playing' && !isShopOpen && isAtAnswerSide();
-            document.getElementById('options-container').hidden = !visible;
-            document.getElementById('answer-location').hidden = visible;
+        function isAtAnswerSide() {
+            return isInsideAnswerCarriage() &&
+                (answerSide === 'left' ? player.position.x <= -ANSWER_SIDE_THRESHOLD :
+                    player.position.x >= ANSWER_SIDE_THRESHOLD);
+        }
+
+        function showAnswerStatus(message = '') {
+            const status = document.getElementById('answer-status');
+            status.textContent = message;
+            status.hidden = !message;
+        }
+
+        function clearPendingAnswer() {
+            if (pendingAnswer) pendingAnswer.setAttribute('aria-pressed', 'false');
+            pendingAnswer = null;
+            showAnswerStatus();
+        }
+
+        function selectAnswer(button) {
+            if (gameState !== 'playing' || isShopOpen) return;
+            clearPendingAnswer();
+            if (isAtAnswerSide()) {
+                checkAnswer(button.textContent);
+            } else if (isInsideAnswerCarriage()) {
+                pendingAnswer = button;
+                button.setAttribute('aria-pressed', 'true');
+            } else {
+                showAnswerStatus('請先回到車廂內，再點選答案。');
+            }
         }
 
         function newQuestion() {
             document.getElementById('quiz-container').dataset.side = answerSide;
-            const sideName = answerSide === 'left' ? '左' : '右';
-            walkingToAnswer = false;
-            document.getElementById('answer-location').textContent = '走到車廂' + sideName + '側';
+            clearPendingAnswer();
             const randomIndex = Math.floor(Math.random() * vocabList.length);
             currentWord = vocabList[randomIndex];
             document.getElementById('word-display').textContent = currentWord.zh;
@@ -2501,10 +2516,10 @@ function createConvenienceStore(x, z, side) {
                 btn.type = 'button';
                 btn.className = 'option-btn';
                 btn.textContent = opt;
-                btn.onclick = () => checkAnswer(opt);
+                btn.setAttribute('aria-pressed', 'false');
+                btn.onclick = () => selectAnswer(btn);
                 container.appendChild(btn);
             });
-            updateAnswerAvailability();
         }
 
         function checkAnswer(answer) {
@@ -2544,6 +2559,7 @@ function createConvenienceStore(x, z, side) {
 
         function endGame(win) {
             gameState = 'over';
+            clearPendingAnswer();
             document.getElementById('quiz-container').hidden = true;
             document.getElementById('touch-controls').hidden = true;
             clearMovement();
@@ -2576,15 +2592,15 @@ function createConvenienceStore(x, z, side) {
                     if (keys.right || activeDirections.has('right')) moveX += speed;
                     if (keys.forward || activeDirections.has('forward')) moveZ -= speed;
                     if (keys.backward || activeDirections.has('backward')) moveZ += speed;
-                    if (moveX !== 0 || moveZ !== 0) walkingToAnswer = false;
-                    if (walkingToAnswer) {
-                        if (isAtAnswerSide()) walkingToAnswer = false;
-                        else moveX = answerSide === 'left' ? -speed : speed;
-                    }
+                    if ((moveX !== 0 || moveZ !== 0) && pendingAnswer) clearPendingAnswer();
+                    if (pendingAnswer && !isAtAnswerSide()) moveX = answerSide === 'left' ? -speed : speed;
                     const previousX = player.position.x;
                     if (moveX !== 0 || moveZ !== 0) movePlayerWithCollision(moveX, moveZ);
-                    if (walkingToAnswer && (player.position.x === previousX || isAtAnswerSide())) {
-                        walkingToAnswer = false;
+                    if (pendingAnswer && isAtAnswerSide()) {
+                        checkAnswer(pendingAnswer.textContent);
+                    } else if (pendingAnswer && player.position.x === previousX) {
+                        clearPendingAnswer();
+                        showAnswerStatus('前方有障礙，請移動角色後再點選答案。');
                     }
                 }
 
@@ -2617,7 +2633,6 @@ function createConvenienceStore(x, z, side) {
                         camera.position.z -= TOTAL_LEN;
                     }
                 }
-                updateAnswerAvailability();
                 if (isInTrain) {
                     camera.position.x += (player.position.x - camera.position.x) * 0.32;
                     camera.position.z += (player.position.z + 8 - camera.position.z) * 0.32;
