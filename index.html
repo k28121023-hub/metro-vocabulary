@@ -124,15 +124,21 @@
             color: #574d41;
         }
         #quiz-container {
-            position: fixed; top: max(26%, 145px); left: clamp(8px, 4vw, 64px); z-index: 101;
-            width: min(260px, 46vw); max-height: 55vh; overflow: auto; padding: 12px;
-            background: rgba(255, 255, 255, .94); border: 2px solid #0052cc; border-radius: 12px;
+            position: fixed; top: max(28%, 152px); left: clamp(10px, 4vw, 64px); z-index: 101;
+            width: min(360px, 46vw); max-height: 60vh; overflow: auto; overscroll-behavior: contain;
         }
-        #quiz-container[data-side="right"] { left: auto; right: clamp(8px, 4vw, 64px); }
-        #options-container[hidden], #quiz-container[hidden], #touch-controls[hidden] { display: none; }
-        #options-container .option-btn { min-height: 44px; touch-action: manipulation; }
-        #options-container .option-btn:focus-visible { outline: 3px solid #ffbd2e; outline-offset: 2px; }
-        #answer-location { margin: 8px 0 0; color: #1e3a8a; font-size: .875rem; }
+        #quiz-container[data-side="right"] { left: auto; right: clamp(10px, 4vw, 64px); }
+        #options-container[hidden], #quiz-container[hidden], #touch-controls[hidden],
+        #answer-location[hidden] { display: none; }
+        #options-container { display: grid; gap: 10px; padding: 3px; }
+        #options-container .option-btn {
+            min-height: 64px; margin: 0; padding: 10px 12px;
+            font-size: clamp(1.05rem, 2.6vw, 1.55rem); line-height: 1.15;
+            box-shadow: 0 4px 10px rgba(0,0,0,.23);
+            overflow-wrap: anywhere; touch-action: manipulation;
+        }
+        #quiz-container button:focus-visible { outline: 3px solid #ffbd2e; outline-offset: 1px; }
+        #answer-location { margin: 0; min-height: 52px; touch-action: manipulation; }
         #touch-controls { display: none; }
         #word-display { font-size: clamp(1.1rem, 3vw, 1.875rem); line-height: 1.12; margin-bottom: 0; }
         #shop-panel, #message-box { max-height: 94vh; overflow: auto; }
@@ -151,6 +157,11 @@
             }
             #touch-controls button:first-child { grid-column: 2; }
             #touch-controls button:nth-child(2) { grid-column: 1; }
+            @media (max-height: 540px) {
+                #touch-controls { left: 50%; transform: translateX(-50%); grid-template-columns: repeat(3, 46px); }
+                #touch-controls button { height: 46px; }
+                #quiz-container { max-height: calc(100dvh - max(24vh, 128px) - 10px); }
+            }
             #touch-controls button:active { background: #0052cc; color: white; }
         }
         @media (max-width: 600px), (max-height: 540px) {
@@ -159,7 +170,10 @@
             #station-display { font-size: 12px; padding: 4px 8px; }
             #status-container > .w-48 { width: min(100%, 12rem); padding: 6px; }
             #coin-display { font-size: 12px; padding: 4px 8px; }
-            #quiz-container { top: max(24%, 132px); padding: 8px; }
+            #quiz-container { top: max(24%, 128px); }
+            #options-container { gap: 6px; }
+            #options-container .option-btn { min-height: 50px; padding: 6px 8px; }
+
         }
     </style>
 </head>
@@ -186,13 +200,12 @@
             <span id="killer-hp-text">100%</span>
         </h2>
         <div class="hp-bar-bg"><div id="killer-hp-fill" style="width: 100%;"></div></div>
-        
+        <p class="text-gray-600 text-xs mt-2 mb-1 font-bold">選出對應的英文</p>
+        <div id="word-display" class="font-black text-blue-700 text-center">準備中</div>
     </div>
     <div id="quiz-container" data-side="left">
-        <p class="text-gray-600 text-xs mb-2 font-bold italic">回答正確來發動攻擊：</p>
-        <div id="word-display" class="font-black text-blue-700 text-center tracking-tighter">WORD</div>
-        <p id="answer-location">前往車廂左側查看答案。</p>
-        <div id="options-container" role="group" aria-label="中文答案" hidden></div>
+        <button id="answer-location" type="button" class="option-btn">走到車廂左側</button>
+        <div id="options-container" role="group" aria-label="英文答案" hidden></div>
     </div>
     <div id="touch-controls" role="group" aria-label="移動方向">
         <button type="button" data-direction="forward" aria-label="向前">↑</button>
@@ -419,6 +432,15 @@
             window.addEventListener('keyup', (e) => handleKey(e, false));
             
             initializeTouchControls();
+            document.getElementById('answer-location').addEventListener('click', () => {
+                if (gameState !== 'playing' || isShopOpen) return;
+                const { x, z } = player.position;
+                if (Math.abs(x) >= 4 || Math.abs(z) >= HALF_TOTAL_LEN || !isPlayerConsideredInTrain(x, z)) {
+                    document.getElementById('answer-location').textContent = '請先回到車廂內';
+                    return;
+                }
+                walkingToAnswer = true;
+            });
             newQuestion();
             updateCoinDisplay();
             animate();
@@ -2439,7 +2461,8 @@ function createConvenienceStore(x, z, side) {
         }
 
         let answerSide = 'left';
-        const ANSWER_SIDE_THRESHOLD = 1.25;
+        let walkingToAnswer = false;
+        const ANSWER_SIDE_THRESHOLD = 0.85;
 
         function isAtAnswerSide() {
             const { x, z } = player.position;
@@ -2457,14 +2480,15 @@ function createConvenienceStore(x, z, side) {
         function newQuestion() {
             document.getElementById('quiz-container').dataset.side = answerSide;
             const sideName = answerSide === 'left' ? '左' : '右';
-            document.getElementById('answer-location').textContent = '前往車廂' + sideName + '側查看答案。';
+            walkingToAnswer = false;
+            document.getElementById('answer-location').textContent = '走到車廂' + sideName + '側';
             const randomIndex = Math.floor(Math.random() * vocabList.length);
             currentWord = vocabList[randomIndex];
-            document.getElementById('word-display').innerText = currentWord.en;
-            let options = [currentWord.zh];
+            document.getElementById('word-display').textContent = currentWord.zh;
+            let options = [currentWord.en];
             while(options.length < 3) {
                 let r = vocabList[Math.floor(Math.random() * vocabList.length)];
-                if(!options.includes(r.zh)) options.push(r.zh);
+                if(!options.includes(r.en)) options.push(r.en);
             }
             for (let i = options.length - 1; i > 0; i--) {
                 const j = Math.floor(Math.random() * (i + 1));
@@ -2485,7 +2509,7 @@ function createConvenienceStore(x, z, side) {
 
         function checkAnswer(answer) {
             if(gameState !== 'playing' || isShopOpen || !isAtAnswerSide()) return;
-            if(answer === currentWord.zh) {
+            if(answer === currentWord.en) {
                 killerHP -= 20; updateKillerHP(); createEffect(killer.position);
                 if(killerHP <= 0) endGame(true);
                 else {
@@ -2552,7 +2576,16 @@ function createConvenienceStore(x, z, side) {
                     if (keys.right || activeDirections.has('right')) moveX += speed;
                     if (keys.forward || activeDirections.has('forward')) moveZ -= speed;
                     if (keys.backward || activeDirections.has('backward')) moveZ += speed;
+                    if (moveX !== 0 || moveZ !== 0) walkingToAnswer = false;
+                    if (walkingToAnswer) {
+                        if (isAtAnswerSide()) walkingToAnswer = false;
+                        else moveX = answerSide === 'left' ? -speed : speed;
+                    }
+                    const previousX = player.position.x;
                     if (moveX !== 0 || moveZ !== 0) movePlayerWithCollision(moveX, moveZ);
+                    if (walkingToAnswer && (player.position.x === previousX || isAtAnswerSide())) {
+                        walkingToAnswer = false;
+                    }
                 }
 
                 if (moveX === 0 && moveZ === 0) {
