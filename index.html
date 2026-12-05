@@ -123,20 +123,16 @@
             font-weight: 800;
             color: #574d41;
         }
-        #options-container {
-            position: fixed; top: max(34%, 154px); left: 0; right: 0; z-index: 101;
-            display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
-            gap: 12px; padding-inline: clamp(8px, 4vw, 64px);
-            pointer-events: none;
+        #quiz-container {
+            position: fixed; top: max(26%, 145px); left: clamp(8px, 4vw, 64px); z-index: 101;
+            width: min(260px, 46vw); max-height: 55vh; overflow: auto; padding: 12px;
+            background: rgba(255, 255, 255, .94); border: 2px solid #0052cc; border-radius: 12px;
         }
-        #options-container .option-btn {
-            width: min(100%, 230px); min-height: 48px; margin: 0;
-            pointer-events: auto; touch-action: manipulation;
-            box-shadow: 0 4px 12px rgba(0, 0, 0, .25);
-        }
-        #options-container .option-btn:nth-child(2) { justify-self: end; }
-        #options-container[hidden], #touch-controls[hidden], #options-container .option-btn[hidden] { display: none; }
+        #quiz-container[data-side="right"] { left: auto; right: clamp(8px, 4vw, 64px); }
+        #options-container[hidden], #quiz-container[hidden], #touch-controls[hidden] { display: none; }
+        #options-container .option-btn { min-height: 44px; touch-action: manipulation; }
         #options-container .option-btn:focus-visible { outline: 3px solid #ffbd2e; outline-offset: 2px; }
+        #answer-location { margin: 8px 0 0; color: #1e3a8a; font-size: .875rem; }
         #touch-controls { display: none; }
         #word-display { font-size: clamp(1.1rem, 3vw, 1.875rem); line-height: 1.12; margin-bottom: 0; }
         #shop-panel, #message-box { max-height: 94vh; overflow: auto; }
@@ -163,7 +159,7 @@
             #station-display { font-size: 12px; padding: 4px 8px; }
             #status-container > .w-48 { width: min(100%, 12rem); padding: 6px; }
             #coin-display { font-size: 12px; padding: 4px 8px; }
-            #quiz-container { margin-top: 8px; }
+            #quiz-container { top: max(24%, 132px); padding: 8px; }
         }
     </style>
 </head>
@@ -191,12 +187,13 @@
         </h2>
         <div class="hp-bar-bg"><div id="killer-hp-fill" style="width: 100%;"></div></div>
         
-        <div id="quiz-container" class="mt-4">
-            <p class="text-gray-600 text-[10px] mb-2 font-bold italic">回答正確來發動攻擊：</p>
-            <div id="word-display" class="text-3xl font-black text-blue-700 mb-4 text-center tracking-tighter">WORD</div>
-        </div>
     </div>
-    <div id="options-container" role="group" aria-label="中文答案"></div>
+    <div id="quiz-container" data-side="left">
+        <p class="text-gray-600 text-xs mb-2 font-bold italic">回答正確來發動攻擊：</p>
+        <div id="word-display" class="font-black text-blue-700 text-center tracking-tighter">WORD</div>
+        <p id="answer-location">前往車廂左側查看答案。</p>
+        <div id="options-container" role="group" aria-label="中文答案" hidden></div>
+    </div>
     <div id="touch-controls" role="group" aria-label="移動方向">
         <button type="button" data-direction="forward" aria-label="向前">↑</button>
         <button type="button" data-direction="left" aria-label="向左">←</button>
@@ -2441,11 +2438,26 @@ function createConvenienceStore(x, z, side) {
             }
         }
 
-        let answerTimers = [];
+        let answerSide = 'left';
+        const ANSWER_SIDE_THRESHOLD = 1.25;
+
+        function isAtAnswerSide() {
+            const { x, z } = player.position;
+            return Math.abs(x) < 4 && Math.abs(z) < HALF_TOTAL_LEN &&
+                (answerSide === 'left' ? x <= -ANSWER_SIDE_THRESHOLD : x >= ANSWER_SIDE_THRESHOLD) &&
+                isPlayerConsideredInTrain(x, z);
+        }
+
+        function updateAnswerAvailability() {
+            const visible = gameState === 'playing' && !isShopOpen && isAtAnswerSide();
+            document.getElementById('options-container').hidden = !visible;
+            document.getElementById('answer-location').hidden = visible;
+        }
 
         function newQuestion() {
-            answerTimers.forEach(clearTimeout);
-            answerTimers = [];
+            document.getElementById('quiz-container').dataset.side = answerSide;
+            const sideName = answerSide === 'left' ? '左' : '右';
+            document.getElementById('answer-location').textContent = '前往車廂' + sideName + '側查看答案。';
             const randomIndex = Math.floor(Math.random() * vocabList.length);
             currentWord = vocabList[randomIndex];
             document.getElementById('word-display').innerText = currentWord.en;
@@ -2460,26 +2472,26 @@ function createConvenienceStore(x, z, side) {
             }
             const container = document.getElementById('options-container');
             container.innerHTML = '';
-            options.forEach((opt, index) => {
+            options.forEach(opt => {
                 const btn = document.createElement('button');
                 btn.type = 'button';
                 btn.className = 'option-btn';
                 btn.textContent = opt;
-                btn.hidden = index > 0;
                 btn.onclick = () => checkAnswer(opt);
                 container.appendChild(btn);
-                if (index > 0) {
-                    answerTimers.push(setTimeout(() => { btn.hidden = false; }, index * 300));
-                }
             });
+            updateAnswerAvailability();
         }
 
         function checkAnswer(answer) {
-            if(gameState !== 'playing' || isShopOpen) return;
+            if(gameState !== 'playing' || isShopOpen || !isAtAnswerSide()) return;
             if(answer === currentWord.zh) {
                 killerHP -= 20; updateKillerHP(); createEffect(killer.position);
                 if(killerHP <= 0) endGame(true);
-                else newQuestion();
+                else {
+                    answerSide = answerSide === 'left' ? 'right' : 'left';
+                    newQuestion();
+                }
             } else { killer.position.z += 10; newQuestion(); }
         }
 
@@ -2508,8 +2520,7 @@ function createConvenienceStore(x, z, side) {
 
         function endGame(win) {
             gameState = 'over';
-            answerTimers.forEach(clearTimeout);
-            document.getElementById('options-container').hidden = true;
+            document.getElementById('quiz-container').hidden = true;
             document.getElementById('touch-controls').hidden = true;
             clearMovement();
             closeStore();
@@ -2573,6 +2584,7 @@ function createConvenienceStore(x, z, side) {
                         camera.position.z -= TOTAL_LEN;
                     }
                 }
+                updateAnswerAvailability();
                 if (isInTrain) {
                     camera.position.x += (player.position.x - camera.position.x) * 0.32;
                     camera.position.z += (player.position.z + 8 - camera.position.z) * 0.32;
